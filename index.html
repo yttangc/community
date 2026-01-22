@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>幼稚園粵語配對遊戲</title>
+    <style>
+        /* === 視覺樣式設計 === */
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: "Microsoft JhengHei", "Heiti TC", sans-serif;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+            overflow: hidden;
+            /* 柔和的動態彩虹背景 */
+            background: linear-gradient(120deg, #fdfbfb 0%, #ebedee 100%); /* 預設淺色 */
+        }
+
+        /* 遊戲中的彩虹背景 */
+        .rainbow-bg {
+            background: linear-gradient(135deg, #ffecd2 0%, #fcb69f 25%, #a1c4fd 50%, #c2e9fb 75%, #e0c3fc 100%);
+            background-size: 400% 400%;
+            animation: gentleRainbow 15s ease infinite;
+        }
+
+        @keyframes gentleRainbow {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+
+        h1 {
+            color: #555;
+            margin-bottom: 20px;
+        }
+
+        /* 顯示給小朋友看的大字 */
+        .word-card {
+            font-size: 9rem; /* 字體非常大 */
+            font-weight: bold;
+            color: #333;
+            text-shadow: 4px 4px 0px rgba(255,255,255,0.6);
+            margin: 20px 0;
+            transition: all 0.3s ease;
+        }
+
+        /* 按鈕樣式 */
+        .btn {
+            background-color: #FF9A9E;
+            color: white;
+            border: none;
+            padding: 20px 50px;
+            font-size: 2rem;
+            border-radius: 50px;
+            cursor: pointer;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.2);
+            transition: transform 0.2s;
+        }
+        .btn:hover {
+            transform: scale(1.05);
+            background-color: #ff758c;
+        }
+
+        /* 老師專用的跳過按鈕 (比較不明顯) */
+        .skip-btn {
+            margin-top: 60px;
+            padding: 10px 20px;
+            font-size: 1rem;
+            background-color: rgba(255,255,255,0.5);
+            border: 1px solid #aaa;
+            border-radius: 10px;
+            color: #666;
+            cursor: pointer;
+        }
+        .skip-btn:hover {
+            background-color: white;
+        }
+
+        /* 頁面切換 */
+        #page-game, #page-end {
+            display: none;
+        }
+
+        /* 麥克風提示動畫 */
+        .mic-icon {
+            font-size: 1.5rem;
+            color: #e67e22;
+            margin-top: 10px;
+            visibility: hidden; /* 預設隱藏 */
+        }
+        .mic-active {
+            visibility: visible;
+            animation: pulse 1.5s infinite;
+        }
+
+        @keyframes pulse {
+            0% { opacity: 1; }
+            50% { opacity: 0.5; }
+            100% { opacity: 1; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="page-start">
+        <h1 style="font-size: 3rem;">粵語識字小遊戲</h1>
+        <p style="font-size: 1.5rem; color: #666;">老師準備好就可以開始囉！</p>
+        <br>
+        <button class="btn" onclick="startGame()">開始遊戲</button>
+    </div>
+
+    <div id="page-game">
+        <div style="font-size: 1.5rem; color: #555;">小朋友，請大聲讀出：</div>
+        
+        <div id="word-display" class="word-card">準備中...</div>
+        
+        <div id="mic-status" class="mic-icon mic-active">🎤 聽緊你講說話...</div>
+        
+        <div id="progress" style="margin-top: 20px; color: #777;"></div>
+
+        <button class="skip-btn" onclick="manualPass()">老師按此直接過關 (跳過)</button>
+    </div>
+
+    <div id="page-end">
+        <h1 style="font-size: 4rem; color: #4CAF50;">好叻呀！🎉</h1>
+        <p style="font-size: 2rem;">所有字都識讀喇！</p>
+        <br>
+        <button class="btn" onclick="location.reload()">再玩一次</button>
+    </div>
+
+    <script>
+        // === 1. 設定詞彙庫 (共9個) ===
+        const words = [
+            "醫生", "護士", "郵差",
+            "學校", "公園", "醫院",
+            "衣服", "教堂", "玩具店"
+        ];
+
+        let gameQueue = [];       // 存放隨機排序後的題目
+        let currentTarget = "";   // 當前題目
+        let isSpeaking = false;   // 標記電腦是否正在說話
+        let recognition;          // 語音識別物件
+
+        // === 2. 瀏覽器語音支援檢查 ===
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+        if (SpeechRecognition) {
+            recognition = new SpeechRecognition();
+            recognition.lang = 'yue-Hant-HK'; // 設定為廣東話
+            recognition.continuous = true;    // 持續收音
+            recognition.interimResults = false;
+
+            // 當收到聲音時
+            recognition.onresult = function(event) {
+                // 如果電腦正在說話，不要處理輸入，以免錄到電腦自己的聲音
+                if (isSpeaking) return;
+
+                const lastResult = event.results[event.results.length - 1];
+                const spokenText = lastResult[0].transcript.trim();
+                console.log("收到語音：" + spokenText); // 開發者測試用
+
+                checkAnswer(spokenText);
+            };
+
+            // 如果錄音斷掉（Chrome 省電策略），自動重連
+            recognition.onend = function() {
+                if (document.getElementById('page-game').style.display === 'block' && !isSpeaking) {
+                    try { recognition.start(); } catch(e) {}
+                }
+            };
+        } else {
+            alert("⚠️ 溫馨提示：請使用 Google Chrome 瀏覽器 (電腦版) 來玩這個遊戲，否則語音功能無法運作。");
+        }
+
+        // === 3. 遊戲邏輯 ===
+
+        // 開始遊戲
+        function startGame() {
+            // 洗牌：隨機打亂次序
+            gameQueue = [...words].sort(() => Math.random() - 0.5);
+
+            // 切換畫面並加入彩虹背景
+            document.body.classList.add("rainbow-bg");
+            document.getElementById('page-start').style.display = 'none';
+            document.getElementById('page-game').style.display = 'block';
+
+            // 啟動麥克風
+            if (recognition) {
+                try { recognition.start(); } catch(e) { console.error(e); }
+            }
+
+            // 顯示第一題
+            nextQuestion();
+        }
+
+        // 顯示下一題
+        function nextQuestion() {
+            if (gameQueue.length === 0) {
+                finishGame();
+                return;
+            }
+
+            currentTarget = gameQueue.pop(); // 取出一個字
+            
+            // 更新畫面
+            const wordEl = document.getElementById('word-display');
+            wordEl.innerText = currentTarget;
+            wordEl.style.color = "#333"; // 黑色
+            wordEl.style.transform = "scale(1)";
+
+            // 更新剩餘數量
+            document.getElementById('progress').innerText = `剩餘題目：${gameQueue.length + 1}`;
+            
+            // 顯示麥克風提示
+            document.getElementById('mic-status').style.visibility = 'visible';
+        }
+
+        // 檢查答案
+        function checkAnswer(text) {
+            // 只要學生的句子裡包含目標詞彙 (模糊匹配)
+            if (text.includes(currentTarget)) {
+                handleSuccess();
+            }
+        }
+
+        // 答對時的處理
+        function handleSuccess() {
+            isSpeaking = true;
+            if (recognition) recognition.stop(); // 暫停錄音
+
+            // 視覺效果：變綠色 + 放大
+            const wordEl = document.getElementById('word-display');
+            wordEl.style.color = "#4CAF50"; 
+            wordEl.style.transform = "scale(1.2)";
+            
+            // 隱藏麥克風提示
+            document.getElementById('mic-status').style.visibility = 'hidden';
+
+            // 語音播放
+            speakCantonese("你答啱喇", function() {
+                // 播放完畢後，等待 1.5 秒再換下一題
+                setTimeout(() => {
+                    isSpeaking = false;
+                    nextQuestion();
+                    // 重新啟動錄音
+                    if (recognition && gameQueue.length >= 0) {
+                        try { recognition.start(); } catch(e) {}
+                    }
+                }, 1500);
+            });
+        }
+
+        // 老師手動過關
+        function manualPass() {
+            handleSuccess();
+        }
+
+        // 遊戲結束
+        function finishGame() {
+            document.body.classList.remove("rainbow-bg"); // 移除背景動畫(選用)
+            document.body.style.background = "#e8f5e9";   // 結束變成淡綠色背景
+            document.getElementById('page-game').style.display = 'none';
+            document.getElementById('page-end').style.display = 'block';
+            if (recognition) recognition.stop();
+        }
+
+        // === 4. 語音合成 (TTS) ===
+        function speakCantonese(text, callback) {
+            if (!window.speechSynthesis) return;
+
+            // 停止之前的發音
+            window.speechSynthesis.cancel();
+
+            const msg = new SpeechSynthesisUtterance(text);
+            msg.lang = 'zh-HK';
+            msg.rate = 1; // 語速
+
+            // 嘗試抓取粵語聲音
+            const voices = window.speechSynthesis.getVoices();
+            const cantoneseVoice = voices.find(v => v.lang.includes('HK') || v.lang.includes('yue'));
+            if (cantoneseVoice) msg.voice = cantoneseVoice;
+
+            msg.onend = function() {
+                if (callback) callback();
+            };
+
+            window.speechSynthesis.speak(msg);
+        }
+
+        // 預載聲音列表
+        window.speechSynthesis.getVoices();
+
+    </script>
+</body>
+</html>
